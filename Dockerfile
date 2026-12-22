@@ -6,6 +6,7 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 
 COPY frontend/ ./
+COPY docs/contracts /build/docs/contracts
 ENV VITE_API_BASE_URL=/backend
 ENV VITE_AUTH_PROFILE=accounts
 RUN npm run build

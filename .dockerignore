@@ -14,7 +14,8 @@ frontend/dist
 
 database
 du-lieu-mau
-docs
+docs/images
+docs/*.md
 notebooks
 alembic
 alembic.ini
