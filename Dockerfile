@@ -36,9 +36,13 @@ COPY backend ./backend
 COPY src ./src
 COPY models ./models
 COPY data/processed ./data/processed
+COPY docs/contracts ./docs/contracts
 COPY reports/k ./reports/k
 COPY scripts ./scripts
 COPY deploy ./deploy
+COPY frontend/src/features/insights/researchInsights.json ./frontend/src/features/insights/researchInsights.json
+COPY frontend/src/features/churn/data/churnReport.json ./frontend/src/features/churn/data/churnReport.json
+COPY frontend/src/features/explorer/data/clusterReport.json ./frontend/src/features/explorer/data/clusterReport.json
 COPY --from=frontend-builder /build/frontend/dist ./frontend/dist
 
 RUN sed -i 's/\r$//' /app/deploy/entrypoint.sh \

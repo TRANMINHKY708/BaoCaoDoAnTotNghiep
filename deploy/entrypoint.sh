@@ -18,7 +18,7 @@ trap cleanup INT TERM
 
 echo "Waiting for MK eAI backend on http://127.0.0.1:${BACKEND_PORT}/api/v1/health ..."
 i=0
-while [ "$i" -lt 60 ]; do
+while [ "$i" -lt 180 ]; do
     if ! kill -0 "$BACKEND_PID" 2>/dev/null; then
         echo "Backend exited prematurely during startup." >&2
         wait "$BACKEND_PID"
@@ -32,7 +32,7 @@ while [ "$i" -lt 60 ]; do
     sleep 1
 done
 
-if [ "$i" -ge 60 ]; then
+if [ "$i" -ge 180 ]; then
     echo "Timed out waiting for backend health check." >&2
     cleanup
     exit 1
