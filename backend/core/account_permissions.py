@@ -51,6 +51,7 @@ for _method, _path in (("GET", "/api/v1/bulk/analytics/insights"), ("GET", "/api
     }
 # K5 churn API: same capabilities as the existing JSON inference; it never persists results.
 for _method, _path, _caps in (("GET", "/api/v1/churn/model", ["models.read"]),
+                              ("GET", "/api/v1/churn/watchlist", ["customers.read", "inference.json.run"]),
                               ("POST", "/api/v1/churn/predict", ["inference.json.run"]),
                               ("POST", "/api/v1/churn/predict/batch", ["inference.json.run"])):
     OPERATIONS[(_method, _path)] = {

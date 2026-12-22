@@ -490,6 +490,14 @@ export class ApiClient {
   async churnModel(signal?: AbortSignal): Promise<unknown> {
     return (await this.transport<unknown>('get', '/api/v1/churn/model', { signal })).data;
   }
+  async churnWatchlist(signal?: AbortSignal): Promise<unknown> {
+    return (
+      await this.transport<unknown>('get', '/api/v1/churn/watchlist', {
+        signal,
+        timeoutMs: 30000,
+      })
+    ).data;
+  }
   async churnPredict(customer: unknown, explain: boolean, signal?: AbortSignal): Promise<unknown> {
     return (
       await this.transport<unknown>('post', '/api/v1/churn/predict', {

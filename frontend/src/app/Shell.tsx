@@ -6,6 +6,7 @@ import {
   ChevronRight,
   CircleHelp,
   Cpu,
+  Languages,
   Menu,
   Moon,
   PlugZap,
@@ -17,11 +18,14 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { modules, researchModules } from '../routes/modules';
 import { useWorkspace } from './context';
 import { useTheme } from './theme';
+import { useLanguage } from './language';
+import { translateString } from './i18n/domTranslator';
 import { AssistantDock } from '../features/assistant/AssistantDock';
 
 export function Shell() {
   const { status, mode, role, user, authState, hasCapability } = useWorkspace();
   const { theme, toggle: toggleTheme } = useTheme();
+  const { lang, toggle: toggleLanguage } = useLanguage();
   const navigation =
     // Operational modules: the first eight entries (K6 added /churn after What-if).
     mode === 'accounts' && authState !== 'authenticated' ? [] : modules.slice(0, 8);
@@ -94,10 +98,15 @@ export function Shell() {
           : role === 'operator'
             ? 'Quyền vận hành'
             : 'Quyền xem';
-  const matches = search.trim()
-    ? modules.filter((item) =>
-        item.label.toLocaleLowerCase('vi').includes(search.toLocaleLowerCase('vi')),
-      )
+  const queryText = search.trim().toLocaleLowerCase(lang === 'en' ? 'en' : 'vi');
+  const matches = queryText
+    ? modules.filter((item) => {
+        if (item.label.toLocaleLowerCase('vi').includes(queryText)) return true;
+        if (lang === 'en') {
+          return translateString(item.label).toLocaleLowerCase('en').includes(queryText);
+        }
+        return false;
+      })
     : [];
   return (
     <AssistantDock>
@@ -275,18 +284,32 @@ export function Shell() {
                   </div>
                 )}
               </div>
-              <button
-                type="button"
-                className="icon-button theme-toggle"
-                onClick={toggleTheme}
-                aria-pressed={theme === 'dark'}
-                aria-label={
-                  theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'
-                }
-                title={theme === 'dark' ? 'Giao diện sáng' : 'Giao diện tối'}
-              >
-                {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
-              </button>
+              <div className="topbar-toggles">
+                <button
+                  type="button"
+                  className="icon-button theme-toggle"
+                  onClick={toggleTheme}
+                  aria-pressed={theme === 'dark'}
+                  aria-label={
+                    theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'
+                  }
+                  title={theme === 'dark' ? 'Giao diện sáng' : 'Giao diện tối'}
+                >
+                  {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+                </button>
+                <button
+                  type="button"
+                  className="icon-button lang-toggle"
+                  data-i18n-ignore
+                  onClick={toggleLanguage}
+                  aria-pressed={lang === 'en'}
+                  aria-label={lang === 'en' ? 'Switch to Vietnamese' : 'Chuyển sang tiếng Anh'}
+                  title={lang === 'en' ? 'Switch to Vietnamese' : 'Chuyển sang tiếng Anh'}
+                >
+                  <Languages size={16} />
+                  <span>{lang === 'en' ? 'EN' : 'VI'}</span>
+                </button>
+              </div>
               <Link className="header-connect" to={mode === 'accounts' ? '/account' : '/connect'}>
                 <PlugZap size={16} />
                 <span>

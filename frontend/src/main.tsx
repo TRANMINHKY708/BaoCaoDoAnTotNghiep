@@ -10,11 +10,13 @@ import { AppRoutes } from './routes/AppRoutes';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ErrorState } from './components/states';
 import { initTheme } from './app/theme';
+import { initLanguage } from './app/language';
 import './styles.css';
 import './theme-dark.css';
 import './theme-dark-manual.css';
 
 initTheme();
+initLanguage();
 
 const root = createRoot(document.getElementById('root')!, {
   onCaughtError: () => {},

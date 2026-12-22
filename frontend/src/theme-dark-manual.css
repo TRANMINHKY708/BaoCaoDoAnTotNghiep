@@ -85,3 +85,11 @@
 :root[data-theme='dark'] .theme-toggle {
   color: #fbbf24;
 }
+:root[data-theme='dark'] .lang-toggle {
+  border-color: var(--border);
+  color: var(--text);
+}
+:root[data-theme='dark'] .lang-toggle[aria-pressed='true'] {
+  border-color: #22d3ee;
+  color: #22d3ee;
+}

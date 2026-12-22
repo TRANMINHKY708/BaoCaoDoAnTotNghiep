@@ -15,6 +15,7 @@ from src.training.artifacts import sha256
 from src.training.churn_artifacts import (
     load_bundle,
     predict_snapshot,
+    predict_snapshots,
     validate_customer,
 )
 
@@ -132,6 +133,33 @@ class ChurnModel:
         if explain:
             response["explanation"] = self.explain(customer, result["churn_probability"])
         return response
+
+    def predict_batch(self, customers):
+        """Vectorized inference for a batch of snapshots (no explanation, no persistence)."""
+        self.require()
+        if not customers:
+            return []
+        for customer in customers:
+            if all(value is None for value in customer.values()):
+                failure(422, "INVALID_MODEL_INPUT", "At least one observed feature is required")
+        try:
+            results = predict_snapshots(customers, self.pipeline, self.metadata)
+        except (ValueError, TypeError):
+            failure(422, "INVALID_MODEL_INPUT", "Input violates the churn model schema or validity policy")
+        now = datetime.now(UTC)
+        version = self.metadata["model_version"]
+        decision = self.metadata["decision_threshold"]
+        thresholds = self.metadata["risk_thresholds"]
+        return [
+            {
+                "model_version": version,
+                "generated_at": now,
+                **result,
+                "decision_threshold": decision,
+                "risk_thresholds": thresholds,
+            }
+            for result in results
+        ]
 
     def explain(self, customer, probability):
         """Exact TreeSHAP in log-odds, one-hot columns summed back to the source feature."""

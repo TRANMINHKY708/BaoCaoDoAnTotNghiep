@@ -10,7 +10,7 @@ import type { Snapshot } from '../customers/customers';
 import ChurnWatchPage from './ChurnWatchPage';
 import { ChurnModelCard } from './ChurnModelCard';
 import { checkedBatch, checkedPrediction, churnInput, recordedChurn } from './churnApi';
-import { counts, pooled, profileLink, scoreLatest } from './watchlist';
+import { checkedWatchlist, counts, pooled, profileLink, scoreLatest } from './watchlist';
 
 const base = fixture.snapshot as unknown as Snapshot;
 const prediction = (p: number) => ({
@@ -98,6 +98,23 @@ describe('churn API helpers (K6)', () => {
     expect(result).toEqual([2, 4, 6, 8, 10, 12, 14, 16]);
     expect(peak).toBeLessThanOrEqual(3);
     expect(profileLink('x', 's')).toBe('/customers/x/analysis?snapshot_id=s');
+    expect(() =>
+      checkedWatchlist({
+        rows: [
+          {
+            kind: 'scored',
+            customer: customers[0],
+            snapshot: { id: 's1', captured_at: '2026-11-13T00:00:00Z' },
+            prediction: prediction(0.81),
+            missing: 0,
+          },
+        ],
+        total_customers: 1,
+        max_customers: 500,
+        truncated: false,
+      }),
+    ).not.toThrow();
+    expect(() => checkedWatchlist({ rows: [], total_customers: -1, max_customers: 500, truncated: false })).toThrow();
   });
 });
 
@@ -106,19 +123,11 @@ const ok = (data: unknown, status = 200) =>
 
 async function renderWith(node: React.ReactNode, unavailable = false) {
   const query = createQueryClient();
-  const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input) => {
     const url = new URL(String(input), 'http://test.local');
     const path = url.pathname.replace('/backend', '');
     if (path === '/api/v1/model-info') return ok({ models: [], contract_version: '1.0.0' });
-    if (path === '/api/v1/customers')
-      return ok({ items: customers, total: customers.length, offset: 0, limit: 100 });
-    const owner = /\/api\/v1\/customers\/([^/]+)\/behaviors/.exec(path)?.[1];
-    if (owner) {
-      const items =
-        owner === ids[1] ? [] : [snap(owner, owner === ids[2] ? { Churned: true } : {})];
-      return ok({ items, total: items.length, offset: 0, limit: 1 });
-    }
-    if (path === '/api/v1/churn/predict/batch') {
+    if (path === '/api/v1/churn/watchlist') {
       if (unavailable)
         return ok(
           {
@@ -131,11 +140,35 @@ async function renderWith(node: React.ReactNode, unavailable = false) {
           },
           503,
         );
-      expect(init?.method).toBe('POST');
-      const body = JSON.parse(String(init?.body)) as { customers: unknown[] };
       return ok({
-        total: body.customers.length,
-        results: body.customers.map((_, i) => prediction(i === 0 ? 0.08 : 0.81)),
+        rows: [
+          {
+            kind: 'scored',
+            customer: customers[3],
+            snapshot: { id: `snap-${ids[3]}`, captured_at: base.captured_at },
+            prediction: prediction(0.81),
+            missing: 0,
+          },
+          {
+            kind: 'scored',
+            customer: customers[0],
+            snapshot: { id: `snap-${ids[0]}`, captured_at: base.captured_at },
+            prediction: prediction(0.08),
+            missing: 0,
+          },
+          {
+            kind: 'recorded',
+            customer: customers[2],
+            snapshot: { id: `snap-${ids[2]}`, captured_at: base.captured_at },
+          },
+          {
+            kind: 'no-snapshot',
+            customer: customers[1],
+          },
+        ],
+        total_customers: customers.length,
+        max_customers: 500,
+        truncated: false,
       });
     }
     if (path === '/api/v1/churn/model')
@@ -198,14 +231,11 @@ describe('ChurnWatchPage (K6)', () => {
     fireEvent.click(within(chips).getByRole('button', { name: /Đã ghi nhận rời bỏ/ }));
     expect(within(table).getAllByRole('row')).toHaveLength(4);
     expect(within(table).getByText('Đã rời bỏ (ghi nhận)')).toBeInTheDocument();
-    const batchCalls = fetcher.mock.calls.filter(([u]) => String(u).includes('/churn/'));
-    expect(batchCalls).toHaveLength(1);
-    expect(
-      fetcher.mock.calls.every(
-        ([u, init]) =>
-          (init?.method ?? 'GET') === 'GET' || String(u).endsWith('/api/v1/churn/predict/batch'),
-      ),
-    ).toBe(true);
+    const churnCalls = fetcher.mock.calls.filter(([u]) => String(u).includes('/churn/'));
+    expect(churnCalls).toHaveLength(1);
+    expect(String(churnCalls[0]![0])).toContain('/api/v1/churn/watchlist');
+    expect(fetcher.mock.calls.some(([u]) => String(u).includes('/behaviors'))).toBe(false);
+    expect(fetcher.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true);
   });
   it('isolates an unavailable churn model', async () => {
     await renderWith(<ChurnWatchPage />, true);

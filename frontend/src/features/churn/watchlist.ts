@@ -4,6 +4,7 @@ import type { RiskLevel } from './churn';
 import {
   MAX_CHURN_BATCH,
   checkedBatch,
+  checkedPrediction,
   churnInput,
   recordedChurn,
   type ChurnPrediction,
@@ -17,21 +18,82 @@ export interface WatchCustomer {
   id: string;
   external_id: string;
 }
+export type WatchSnapshot = Pick<Snapshot, 'id' | 'captured_at'>;
 export type WatchRow =
   | {
       kind: 'scored';
       customer: WatchCustomer;
-      snapshot: Snapshot;
+      snapshot: WatchSnapshot;
       prediction: ChurnPrediction;
       missing: number;
     }
-  | { kind: 'recorded'; customer: WatchCustomer; snapshot: Snapshot }
+  | { kind: 'recorded'; customer: WatchCustomer; snapshot: WatchSnapshot }
   | { kind: 'no-snapshot'; customer: WatchCustomer };
 
 export interface Watchlist {
   rows: WatchRow[];
   totalCustomers: number;
+  maxCustomers?: number;
   truncated: boolean;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const checkedCustomer = (value: unknown): WatchCustomer => {
+  if (!isRecord(value) || typeof value.id !== 'string' || typeof value.external_id !== 'string')
+    throw new ApiError('protocol');
+  return { id: value.id, external_id: value.external_id };
+};
+
+const checkedSnapshot = (value: unknown): WatchSnapshot => {
+  if (!isRecord(value) || typeof value.id !== 'string' || typeof value.captured_at !== 'string')
+    throw new ApiError('protocol');
+  return { id: value.id, captured_at: value.captured_at };
+};
+
+/** Validate the server-computed GET /api/v1/churn/watchlist payload strictly. */
+export function checkedWatchlist(value: unknown): Watchlist {
+  if (
+    !isRecord(value) ||
+    !Array.isArray(value.rows) ||
+    typeof value.total_customers !== 'number' ||
+    !Number.isInteger(value.total_customers) ||
+    value.total_customers < 0 ||
+    typeof value.max_customers !== 'number' ||
+    !Number.isInteger(value.max_customers) ||
+    value.max_customers < 1 ||
+    typeof value.truncated !== 'boolean'
+  )
+    throw new ApiError('protocol');
+  const rows: WatchRow[] = value.rows.map((item) => {
+    if (!isRecord(item) || typeof item.kind !== 'string') throw new ApiError('protocol');
+    const customer = checkedCustomer(item.customer);
+    if (item.kind === 'no-snapshot') return { kind: 'no-snapshot', customer };
+    if (item.kind === 'recorded')
+      return { kind: 'recorded', customer, snapshot: checkedSnapshot(item.snapshot) };
+    if (
+      item.kind === 'scored' &&
+      typeof item.missing === 'number' &&
+      Number.isInteger(item.missing) &&
+      item.missing >= 0 &&
+      item.missing <= 21
+    )
+      return {
+        kind: 'scored',
+        customer,
+        snapshot: checkedSnapshot(item.snapshot),
+        prediction: checkedPrediction(item.prediction),
+        missing: item.missing,
+      };
+    throw new ApiError('protocol');
+  });
+  return {
+    rows,
+    totalCustomers: value.total_customers,
+    maxCustomers: value.max_customers,
+    truncated: value.truncated,
+  };
 }
 
 /** Run `task` over `items` with a small fixed concurrency, keeping input order. */

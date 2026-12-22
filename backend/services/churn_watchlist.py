@@ -4,6 +4,8 @@ Active customers, newest first, at most MAX_CUSTOMERS; the latest snapshot of ea
 pinned churn model. Snapshots that already record churn are listed apart and never re-predicted.
 """
 
+import math
+from numbers import Real
 import re
 
 from sqlalchemy import func, select, text
@@ -11,6 +13,7 @@ from sqlalchemy import func, select, text
 from backend.models.customer import Customer, CustomerBehaviorSnapshot
 from backend.services.churn_model import churn_model
 from backend.services.report_data import report, require, section
+from src.training.churn_artifacts import TEXT as TEXT_FEATURES
 from src.training.churn_policy import MAIN_FEATURES
 
 MAX_CUSTOMERS = 500
@@ -107,6 +110,84 @@ def score(pairs):
         r["customer"].external_id,
     ))
     return rows
+
+
+def snapshot_input(snapshot):
+    """Extract the 21 churn features from a DB snapshot, counting missing/invalid fields."""
+    values = {}
+    missing = 0
+    for feature in MAIN_FEATURES:
+        raw = getattr(snapshot, feature.lower(), None)
+        if feature in TEXT_FEATURES:
+            if isinstance(raw, str) and raw.strip():
+                values[feature] = raw
+            else:
+                values[feature] = None
+                missing += 1
+        elif isinstance(raw, Real) and not isinstance(raw, bool) and math.isfinite(float(raw)):
+            values[feature] = float(raw)
+        else:
+            values[feature] = None
+            missing += 1
+    return values, missing
+
+
+def watchlist_payload(db, limit=MAX_CUSTOMERS):
+    """Server-side churn watchlist for the /churn page: one read-only SQL round-trip + vectorized scoring."""
+    churn_model.require()
+    bind = db.get_bind()
+    is_pg = bind is not None and bind.dialect.name == "postgresql"
+    if is_pg:
+        db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        db.execute(text("SET LOCAL statement_timeout = '5000ms'"))
+    try:
+        pairs, total = latest_snapshots(db, limit=limit)
+        staged = []
+        for customer, snapshot in pairs:
+            cust = {"id": customer.id, "external_id": customer.external_id}
+            if snapshot is None:
+                staged.append(("no-snapshot", cust, None, None, 0))
+            elif snapshot.churned:
+                snap = {"id": snapshot.id, "captured_at": snapshot.captured_at}
+                staged.append(("recorded", cust, snap, None, 0))
+            else:
+                values, missing = snapshot_input(snapshot)
+                if missing == len(MAIN_FEATURES):
+                    staged.append(("no-snapshot", cust, None, None, missing))
+                else:
+                    snap = {"id": snapshot.id, "captured_at": snapshot.captured_at}
+                    staged.append(("pending", cust, snap, values, missing))
+    finally:
+        db.rollback()
+    pending_items = [item for item in staged if item[0] == "pending"]
+    predictions = churn_model.predict_batch([item[3] for item in pending_items]) if pending_items else []
+    rows = []
+    pred_iter = iter(predictions)
+    for kind, cust, snap, _values, missing in staged:
+        if kind == "pending":
+            rows.append({
+                "kind": "scored",
+                "customer": cust,
+                "snapshot": snap,
+                "prediction": next(pred_iter),
+                "missing": missing,
+            })
+        elif kind == "recorded":
+            rows.append({"kind": "recorded", "customer": cust, "snapshot": snap})
+        else:
+            rows.append({"kind": "no-snapshot", "customer": cust})
+    order = {"scored": 0, "recorded": 1, "no-snapshot": 2}
+    rows.sort(key=lambda r: (
+        order[r["kind"]],
+        -r["prediction"]["churn_probability"] if r["kind"] == "scored" else 0,
+        r["customer"]["external_id"],
+    ))
+    return {
+        "rows": rows,
+        "total_customers": total,
+        "max_customers": limit,
+        "truncated": total > limit,
+    }
 
 
 def drivers(prediction):

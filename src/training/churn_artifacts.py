@@ -52,7 +52,7 @@ def load_bundle(directory):
     return pipeline, metadata
 
 
-def validate_customer(customer, features=MAIN_FEATURES):
+def _validate_row(customer, features=MAIN_FEATURES):
     if not isinstance(customer, dict):
         raise ValueError("Expected a customer object")
     missing, extra = set(features) - set(customer), set(customer) - set(features)
@@ -66,14 +66,37 @@ def validate_customer(customer, features=MAIN_FEATURES):
                 raise ValueError(f"{name}: expected nonblank text or null")
         elif isinstance(value, (bool, np.bool_)) or not isinstance(value, Real) or not np.isfinite(value):
             raise ValueError(f"{name}: expected finite number or null")
-    return pd.DataFrame([{name: customer[name] for name in features}])
+    return {name: customer[name] for name in features}
+
+
+def validate_customer(customer, features=MAIN_FEATURES):
+    return pd.DataFrame([_validate_row(customer, features)])
 
 
 def predict_snapshot(customer, pipeline, metadata):
     """Probability of churn for one snapshot; nulls are imputed by the trained pipeline."""
-    frame = validate_customer(customer, tuple(metadata["input_features"]))
-    probability = float(pipeline.predict_proba(frame)[0, 1])
-    if not np.isfinite(probability) or not 0 <= probability <= 1:
+    return predict_snapshots([customer], pipeline, metadata)[0]
+
+
+def predict_snapshots(customers, pipeline, metadata):
+    """Vectorized churn probabilities for a sequence of snapshots (same validation and thresholds)."""
+    if not customers:
+        return []
+    features = tuple(metadata["input_features"])
+    frame = pd.DataFrame([_validate_row(customer, features) for customer in customers], columns=features)
+    probabilities = np.asarray(pipeline.predict_proba(frame)[:, 1], dtype=float)
+    if probabilities.shape != (len(customers),) or not np.isfinite(probabilities).all():
         raise ValueError("Invalid model probability")
-    return {"churn_probability": probability, "risk_level": risk_level(probability, metadata["risk_thresholds"]),
-            "predicted_churn": probability >= metadata["decision_threshold"]}
+    thresholds = metadata["risk_thresholds"]
+    decision_threshold = metadata["decision_threshold"]
+    results = []
+    for raw in probabilities:
+        probability = float(raw)
+        if not 0 <= probability <= 1:
+            raise ValueError("Invalid model probability")
+        results.append({
+            "churn_probability": probability,
+            "risk_level": risk_level(probability, thresholds),
+            "predicted_churn": probability >= decision_threshold,
+        })
+    return results

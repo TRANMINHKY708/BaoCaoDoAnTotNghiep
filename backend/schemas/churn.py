@@ -5,7 +5,8 @@ fields (`Lifetime_Value`, `Total_Purchases`, `Days_Since_Last_Purchase`).
 """
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import Field
 
@@ -104,3 +105,45 @@ class ChurnModelInfo(StrictObject):
     persistence_supported: Literal[False] = False
     max_batch_size: int = MAX_BATCH
     limitations: list[str]
+
+
+class WatchlistCustomer(StrictObject):
+    id: UUID
+    external_id: str
+
+
+class WatchlistSnapshot(StrictObject):
+    id: UUID
+    captured_at: datetime
+
+
+class ScoredWatchlistRow(StrictObject):
+    kind: Literal["scored"] = "scored"
+    customer: WatchlistCustomer
+    snapshot: WatchlistSnapshot
+    prediction: ChurnPrediction
+    missing: int = Field(ge=0, le=len(MAIN_FEATURES))
+
+
+class RecordedWatchlistRow(StrictObject):
+    kind: Literal["recorded"] = "recorded"
+    customer: WatchlistCustomer
+    snapshot: WatchlistSnapshot
+
+
+class NoSnapshotWatchlistRow(StrictObject):
+    kind: Literal["no-snapshot"] = "no-snapshot"
+    customer: WatchlistCustomer
+
+
+WatchlistRow = Annotated[
+    ScoredWatchlistRow | RecordedWatchlistRow | NoSnapshotWatchlistRow,
+    Field(discriminator="kind"),
+]
+
+
+class ChurnWatchlistResponse(StrictObject):
+    rows: list[WatchlistRow]
+    total_customers: int = Field(ge=0)
+    max_customers: int = Field(ge=1)
+    truncated: bool

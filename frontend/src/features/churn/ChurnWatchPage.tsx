@@ -14,11 +14,9 @@ import { fixed, num, pct } from '../insights/insights';
 import { RISK_ORDER, churnReport, riskColor, riskLabel, type RiskLevel } from './churn';
 import {
   MAX_CUSTOMERS,
+  checkedWatchlist,
   counts,
-  pooled,
   profileLink,
-  scoreLatest,
-  type WatchCustomer,
   type Watchlist,
 } from './watchlist';
 import '../insights/insights.css';
@@ -46,36 +44,8 @@ export default function ChurnWatchPage() {
     enabled: status === 'connected',
     retry: false,
     staleTime: 60_000,
-    queryFn: async ({ signal }): Promise<Watchlist> => {
-      const customers: WatchCustomer[] = [];
-      let total: number;
-      for (;;) {
-        const page = (
-          await session.client.request('get', '/api/v1/customers', {
-            query: { offset: customers.length, limit: 100 },
-            signal,
-          })
-        ).data;
-        if (!Array.isArray(page.items) || page.offset !== customers.length)
-          throw new ApiError('protocol');
-        total = page.total;
-        customers.push(...page.items.map((c) => ({ id: c.id, external_id: c.external_id })));
-        if (!page.items.length || customers.length >= Math.min(total, MAX_CUSTOMERS)) break;
-      }
-      const scoped = customers.slice(0, MAX_CUSTOMERS);
-      const latest = await pooled(scoped, async (customer) => {
-        const page = (
-          await session.client.request('get', '/api/v1/customers/{customer_id}/behaviors', {
-            params: { customer_id: customer.id },
-            query: { offset: 0, limit: 1 },
-            signal,
-          })
-        ).data;
-        return { customer, snapshot: page.items[0] ?? null };
-      });
-      const rows = await scoreLatest(latest, (items) => session.client.churnBatch(items, signal));
-      return { rows, totalCustomers: total, truncated: total > MAX_CUSTOMERS };
-    },
+    queryFn: async ({ signal }): Promise<Watchlist> =>
+      checkedWatchlist(await session.client.churnWatchlist(signal)),
   });
   const rows = query.data?.rows;
   const tally = useMemo(() => (rows ? counts(rows) : null), [rows]);
@@ -97,7 +67,10 @@ export default function ChurnWatchPage() {
     const chosen = (['high', 'medium', 'low'] as const).filter((level) => filters.includes(level));
     return chosen.length ? chosen : (['high', 'medium', 'low'] as RiskLevel[]);
   }, [filters]);
-  const unavailable = query.error instanceof ApiError && query.error.status === 503;
+  const unavailable =
+    query.error instanceof ApiError &&
+    query.error.status === 503 &&
+    query.error.code === 'CHURN_MODEL_UNAVAILABLE';
   const scored = tally ? tally.low + tally.medium + tally.high : 0;
   return (
     <div className="insights-page churn-page churn-watch">
@@ -167,8 +140,8 @@ export default function ChurnWatchPage() {
           {query.data.truncated && (
             <p role="status" className="insight-note">
               Không gian làm việc có {num(query.data.totalCustomers, 0)} khách; trang này dự báo{' '}
-              {num(MAX_CUSTOMERS, 0)} khách đầu tiên theo ngày tạo mới nhất. Dùng Phân tích hàng
-              loạt cho tập lớn hơn.
+              {num(query.data.maxCustomers ?? MAX_CUSTOMERS, 0)} khách đầu tiên theo ngày tạo mới
+              nhất. Dùng Phân tích hàng loạt cho tập lớn hơn.
             </p>
           )}
           <section className="panel insight-section" aria-labelledby="churn-list">
