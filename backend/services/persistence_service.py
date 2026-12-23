@@ -86,7 +86,19 @@ def get_or_register_model(db: Session, task: str) -> MLModel:
         db.execute(insert(MLModel).values(**identity, is_active=True).on_conflict_do_nothing(
             constraint="model_name_version"))
         model = db.scalar(query.with_for_update(read=True).execution_options(populate_existing=True))
-    if model is None or any(getattr(model, key) != value for key, value in identity.items()):
+    def _matches_identity(key: str, stored, expected) -> bool:
+        if (
+            key in {"artifact_path", "metadata_path"}
+            and isinstance(stored, str)
+            and isinstance(expected, str)
+        ):
+            return stored.replace("\\", "/") == expected.replace("\\", "/")
+        return stored == expected
+
+    if model is None or any(
+        not _matches_identity(key, getattr(model, key), value)
+        for key, value in identity.items()
+    ):
         raise HTTPException(status_code=409, detail={"code": "MODEL_REGISTRY_MISMATCH",
                             "message": "Stored model identity does not match the inference artifact; no registry row was overwritten"})
     return model
